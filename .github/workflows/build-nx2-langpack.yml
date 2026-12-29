@@ -1,0 +1,70 @@
+name: Build refreshed NX2 Chinese language pack
+
+on:
+  push:
+    branches:
+      - refresh/nx2-zhcn-2026-12
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Qt Linguist tools
+        run: python -m pip install PySide6==6.8.3
+      - name: Compile and verify language pack
+        shell: bash
+        run: |
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          import PySide6
+          root = Path(PySide6.__file__).parent
+          candidates = [root / "lrelease", root / "lrelease.exe"]
+          import shutil
+          exe = next((str(p) for p in candidates if p.is_file()), None) or shutil.which("pyside6-lrelease") or shutil.which("lrelease")
+          if not exe:
+              raise SystemExit("Qt lrelease executable not found in PySide6 installation")
+          Path("dist").mkdir(exist_ok=True)
+          subprocess.run([exe, "lang/zh_CN.ts", "-qm", "dist/zh_CN.qm"], check=True)
+          from PySide6.QtCore import QCoreApplication, QTranslator
+          app = QCoreApplication([])
+          tr = QTranslator()
+          if not tr.load(str(Path("dist/zh_CN.qm").resolve())):
+              raise SystemExit("QTranslator failed to load generated zh_CN.qm")
+          checks = [
+              ("ConfigurationShared", "FSR Sharpness:"),
+              ("ConfigureNetwork", "LAN play"),
+              ("IiDB::ArtworkDialog", "Browse iiDB Artwork"),
+              ("NxTools", "Convert to NX"),
+              ("WhatsNewDialog", "What's new in Lichii"),
+          ]
+          failed = []
+          for context, source in checks:
+              value = tr.translate(context, source)
+              print(f"{context}: {source} => {value}")
+              if not value or value == source:
+                  failed.append(f"{context}: {source}")
+          if failed:
+              raise SystemExit("Missing translations: " + "; ".join(failed))
+          print("Qt translation load and representative lookup checks passed.")
+          PY
+      - name: Package language file
+        run: |
+          mkdir -p package/languages
+          cp dist/zh_CN.qm package/languages/zh_CN.qm
+          cd package
+          zip -r ../Lichii-zhCN-nx2.zip languages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Lichii-zhCN-nx2
+          path: Lichii-zhCN-nx2.zip
+          if-no-files-found: error
+          retention-days: 30
